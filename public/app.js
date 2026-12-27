@@ -2673,7 +2673,6 @@ function adminCookRequestHtml(cook) {
   const profileImageSrc = media.profileSrc;
   const coverImageSrc = media.coverSrc;
   const phone = cook.phone || user?.phone || "";
-  const nationalId = user?.nationalId ? `•••••••${String(user.nationalId).slice(-4)}` : "No T.C. Kimlik";
   return `
     <div class="admin-review-card">
       <div class="admin-review-media">
@@ -2704,7 +2703,6 @@ function adminCookRequestHtml(cook) {
           <div><small>Name</small><strong>${user?.name || cook.name}</strong></div>
           <div><small>Email</small><strong>${user?.email || "No email"}</strong></div>
           <div><small>Phone number</small><strong>${phone || "No phone"}</strong></div>
-          <div><small>T.C. Kimlik</small><strong>${nationalId}</strong></div>
           <div><small>Country / city</small><strong>${user?.country || cook.country || "TR"} / ${cook.city || user?.city || "No city"}</strong></div>
           <div><small>Profile media</small><strong>${media.profileBroken ? "Stored profile image unavailable" : profileImageSrc ? "Profile photo uploaded" : "No stored profile photo"} / ${media.coverBroken ? "Stored background unavailable" : coverImageSrc ? "Background uploaded" : "No stored background photo"}</strong></div>
         </div>
@@ -2793,7 +2791,6 @@ function renderAuth(error = "") {
           ${mode === "signup" ? `
             <div class="field"><label>${t("fullName")}</label><input class="input" name="name" placeholder="${t("yourName")}"></div>
             <div class="field"><label>${t("phone")}</label><input class="input" name="phone" placeholder="+90 555 000 0000"></div>
-            <div class="field"><label>T.C. Kimlik</label><input class="input" name="nationalId" inputmode="numeric" maxlength="11" placeholder="11 digits"></div>
           ` : ""}
           <div class="field auth-input-field"><label>${t("emailAddress")}</label><span class="auth-field-icon">✉</span><input class="input" type="email" name="email" placeholder="${t("emailPlaceholder")}" value="${escapeAttr(rememberedLogin?.email)}" required></div>
           <div class="field auth-input-field password-field">

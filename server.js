@@ -44,6 +44,10 @@ const appleClientSecret = process.env.APPLE_CLIENT_SECRET || "";
 const googleRedirectUri = process.env.GOOGLE_REDIRECT_URI || `${apiBaseUrl || publicBaseUrl}/api/auth/oauth/google/callback`;
 const appleRedirectUri = process.env.APPLE_REDIRECT_URI || `${apiBaseUrl || publicBaseUrl}/api/auth/oauth/apple/callback`;
 const bypassLogin = process.env.HOMETASTE_BYPASS_LOGIN === "true";
+// There is no email or SMS service yet. Confirmation links and codes may only be
+// returned to the browser during local development, never by a hosted server.
+const hostedServer = process.env.NODE_ENV === "production" || Boolean(process.env.RENDER || process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_PUBLIC_DOMAIN);
+const devAuthLinks = process.env.HOMETASTE_DEV_AUTH_LINKS === "true" && !hostedServer;
 const stripeSecretKey = process.env.STRIPE_SECRET_KEY || "";
 const iyzicoApiKey = process.env.IYZICO_API_KEY || "";
 const iyzicoSecretKey = process.env.IYZICO_SECRET_KEY || "";
@@ -109,9 +113,9 @@ const healthPayload = () => ({
   build: backendBuild,
   database: useSupabase ? "supabase" : "local-json",
   auth: {
-    emailVerification: true,
-    phoneVerification: true,
-    passwordReset: true,
+    emailVerification: devAuthLinks,
+    phoneVerification: devAuthLinks,
+    passwordReset: devAuthLinks,
     google: googleConfigured(),
     apple: Boolean(appleClientId && appleClientSecret)
   },
@@ -379,16 +383,6 @@ function sanitizePublicValue(value, key = "") {
 function publicPayload(payload) {
   return sanitizePublicValue(payload);
 }
-const bootstrapDriver = {
-  id: "usr_driver_live_1",
-  name: "Driver1K202",
-  emailHash: "50c127648be740502cc12152a99bfb268ff02fdf9b47d96092faf25220bb377f",
-  passwordHash: "290a25ee2170bdddcb77b2199732014e163461733cfd9c0f820ba58e1224eb93",
-  city: "Istanbul",
-  country: "TR",
-  phone: ""
-};
-
 const defaultVerification = (status = "pending") => ({
   id: status,
   address: status,
@@ -521,56 +515,6 @@ function listUser(user) {
   const safe = safeUser(user);
   if (!safe) return null;
   return safe;
-}
-
-function isBootstrapDriverLogin(email, password) {
-  return sha256(String(email || "").trim().toLowerCase()) === bootstrapDriver.emailHash
-    && sha256(password) === bootstrapDriver.passwordHash;
-}
-
-function ensureBootstrapDriver(db, email, password) {
-  const normalizedEmail = String(email || "").trim().toLowerCase();
-  let user = db.users.find((item) => item.email === normalizedEmail || item.id === bootstrapDriver.id);
-  const base = {
-    id: bootstrapDriver.id,
-    name: bootstrapDriver.name,
-    email: normalizedEmail,
-    role: "driver",
-    city: bootstrapDriver.city,
-    country: bootstrapDriver.country,
-    phone: bootstrapDriver.phone,
-    emailVerified: true,
-    phoneVerified: true,
-    authProvider: "password",
-    authMeta: {},
-    profilePhoto: "",
-    profileCover: "",
-    nationalId: "",
-    createdAt: now()
-  };
-  if (!user) {
-    user = { ...base, passwordHash: hashPassword(password) };
-    db.users.unshift(user);
-    return user;
-  }
-  Object.assign(user, {
-    id: user.id || bootstrapDriver.id,
-    name: user.name || base.name,
-    email: normalizedEmail,
-    role: "driver",
-    city: user.city || base.city,
-    country: user.country || base.country,
-    phone: user.phone || base.phone,
-    emailVerified: true,
-    phoneVerified: true,
-    authProvider: user.authProvider || "password",
-    authMeta: user.authMeta || {},
-    profilePhoto: user.profilePhoto || "",
-    profileCover: user.profileCover || "",
-    nationalId: user.nationalId || ""
-  });
-  if (!verifyPassword(password, user.passwordHash)) user.passwordHash = hashPassword(password);
-  return user;
 }
 
 function dishMatchKey(dish) {
@@ -1597,12 +1541,14 @@ function normalizeDb(db) {
     user.emailVerified ??= ["owner", "cook", "driver"].includes(user.role);
     user.phoneVerified ??= ["owner", "cook", "driver"].includes(user.role);
     user.authProvider ||= "password";
-    user.nationalId ||= "";
     user.profilePhoto ||= "";
     user.profileCover ||= user.coverPhoto || user.backgroundPhoto || user.authMeta?.profileCover || user.authMeta?.coverPhoto || user.authMeta?.backgroundPhoto || "";
     user.notificationPreferences = notificationPreferencesFor(user);
     user.authMeta ||= {};
     user.authMeta.notificationPreferences = user.notificationPreferences;
+    // National IDs are no longer collected. Older records may still hold one.
+    delete user.nationalId;
+    delete user.authMeta.nationalId;
     delete user.coverPhoto;
     delete user.backgroundPhoto;
   }
@@ -1793,6 +1739,11 @@ async function supabaseRequest(table, { method = "GET", query = "", body: payloa
   return data;
 }
 
+function withoutNationalId(authMeta) {
+  const { nationalId, ...rest } = authMeta || {};
+  return rest;
+}
+
 const toUser = (row) => ({
   id: row.id,
   name: row.name,
@@ -1802,11 +1753,10 @@ const toUser = (row) => ({
   city: row.city,
   country: row.country || "TR",
   phone: row.phone,
-  nationalId: row.national_id || row.auth_meta?.nationalId || "",
   emailVerified: Boolean(row.email_verified),
   phoneVerified: Boolean(row.phone_verified),
   authProvider: row.auth_provider || "password",
-  authMeta: row.auth_meta || {},
+  authMeta: withoutNationalId(row.auth_meta),
   notificationPreferences: notificationPreferencesFor({ notificationPreferences: row.auth_meta?.notificationPreferences }),
   profilePhoto: row.profile_photo || row.auth_meta?.profilePhoto || "",
   profileCover: row.profile_cover || row.auth_meta?.profileCover || row.auth_meta?.coverPhoto || row.auth_meta?.backgroundPhoto || "",
@@ -1822,13 +1772,11 @@ const fromUser = (user) => ({
   city: user.city || "",
   country: user.country || "TR",
   phone: user.phone || "",
-  national_id: user.nationalId || "",
   email_verified: Boolean(user.emailVerified),
   phone_verified: Boolean(user.phoneVerified),
   auth_provider: user.authProvider || "password",
   auth_meta: {
-    ...(user.authMeta || {}),
-    ...(user.nationalId ? { nationalId: user.nationalId } : {}),
+    ...withoutNationalId(user.authMeta),
     notificationPreferences: notificationPreferencesFor(user),
     profilePhoto: user.profilePhoto || "",
     profileCover: user.profileCover || ""
@@ -1849,8 +1797,7 @@ const fromUserLegacy = (user) => ({
   phone: user.phone || "",
   auth_provider: user.authProvider || "password",
   auth_meta: {
-    ...(user.authMeta || {}),
-    ...(user.nationalId ? { nationalId: user.nationalId } : {}),
+    ...withoutNationalId(user.authMeta),
     notificationPreferences: notificationPreferencesFor(user),
     profilePhoto: user.profilePhoto || "",
     profileCover: user.profileCover || ""
@@ -2493,10 +2440,23 @@ async function body(req, maxSize = maxJsonBodySize) {
   }
 }
 
+// Only these fields may leave the server. A new field stays private until it is added here.
+const publicUserFields = ["id", "name", "email", "role", "city", "country", "phone", "emailVerified", "phoneVerified", "authProvider", "profilePhoto", "profileCover", "createdAt"];
+const publicAuthMetaFields = ["locationLabel", "locationQuery", "addressDetails", "notificationPreferences", "profileCover", "coverPhoto", "backgroundPhoto"];
+const devUserFields = ["pendingEmailVerificationUrl", "pendingPasswordResetUrl", "pendingPhoneCode"];
+
+function pickFields(source, fields) {
+  return Object.fromEntries(fields.filter((field) => source?.[field] !== undefined).map((field) => [field, source[field]]));
+}
+
 function safeUser(user) {
   if (!user) return null;
-  const { passwordHash, ...rest } = user;
-  return { ...rest, notificationPreferences: notificationPreferencesFor(user) };
+  return {
+    ...pickFields(user, publicUserFields),
+    ...(devAuthLinks ? pickFields(user, devUserFields) : {}),
+    authMeta: pickFields(user.authMeta, publicAuthMetaFields),
+    notificationPreferences: notificationPreferencesFor(user)
+  };
 }
 
 function getToken(req) {
@@ -2789,11 +2749,7 @@ async function fastSupabaseLogin(req, res) {
   const rows = await supabaseRequest("app_users", {
     query: `?email=eq.${encodeURIComponent(email)}&select=*&limit=1`
   });
-  let user = rows[0] ? toUser(rows[0]) : null;
-  if (isBootstrapDriverLogin(email, input.password) && (!user || user.role !== "driver" || !verifyPassword(String(input.password || ""), user.passwordHash))) {
-    user = ensureBootstrapDriver({ users: user ? [user] : [] }, email, input.password);
-    await upsert("app_users", [fromUser(user)], "id").catch(() => upsert("app_users", [fromUserLegacy(user)], "id"));
-  }
+  const user = rows[0] ? toUser(rows[0]) : null;
   if (!user || !verifyPassword(String(input.password || ""), user.passwordHash)) {
     return json(res, 401, { error: "Invalid email or password." });
   }
@@ -2897,6 +2853,7 @@ async function api(req, res, pathname) {
     const email = String(input.email || "").trim().toLowerCase();
     if (!isValidEmail(email)) return json(res, 400, { code: "INVALID_EMAIL", error: "Enter a valid email address." });
     if (!checkRateLimit(req, "email_verify", email, 3)) return json(res, 429, { code: "RATE_LIMITED", error: "Too many attempts. Try again later." });
+    if (!devAuthLinks) return json(res, 501, { code: "DELIVERY_NOT_CONFIGURED", error: "Email verification is not configured." });
     const user = db.users.find((item) => item.email === email);
     if (!user) return json(res, 404, { error: "No account exists for that email." });
     const token = addAuthToken(db, { userId: user.id, email, type: "email_verification", ttlMinutes: 60 });
@@ -2926,6 +2883,7 @@ async function api(req, res, pathname) {
     const email = String(input.email || "").trim().toLowerCase();
     if (!isValidEmail(email)) return json(res, 400, { code: "INVALID_EMAIL", error: "Enter a valid email address." });
     if (!checkRateLimit(req, "password_reset", email, 3)) return json(res, 429, { code: "RATE_LIMITED", error: "Too many attempts. Try again later." });
+    if (!devAuthLinks) return json(res, 501, { code: "DELIVERY_NOT_CONFIGURED", error: "Password reset by email is not configured." });
     const user = db.users.find((item) => item.email === email);
     if (!user) return json(res, 200, { ok: true, message: "If the email exists, a reset link was created." });
     const token = addAuthToken(db, { userId: user.id, email, type: "password_reset", ttlMinutes: 30 });
@@ -3087,8 +3045,6 @@ async function api(req, res, pathname) {
     if (password.length < 8) return json(res, 400, { error: "Email and a password with at least 8 characters are required." });
     if (db.users.some((user) => user.email === email)) return json(res, 409, { error: "That email already exists." });
     const country = ["TR", "DE"].includes(input.country) ? input.country : "TR";
-    const nationalId = String(input.nationalId || "").replace(/\D/g, "");
-    if (country === "TR" && nationalId.length !== 11) return json(res, 400, { error: "T.C. Kimlik must be 11 digits." });
     const phone = textValue(input.phone || "", "Phone number", { max: 24 });
     if (!isValidPhone(phone)) return json(res, 400, { code: "INVALID_PHONE", error: "Enter a valid phone number." });
     const user = {
@@ -3100,7 +3056,6 @@ async function api(req, res, pathname) {
       city: textValue(input.city || (country === "DE" ? "Berlin" : "Istanbul"), "City", { min: 1, max: 100 }),
       country,
       phone,
-      nationalId,
       emailVerified: false,
       phoneVerified: false,
       authProvider: "password",
@@ -3108,12 +3063,11 @@ async function api(req, res, pathname) {
       createdAt: now()
     };
     db.users.push(user);
-    const verifyToken = addAuthToken(db, { userId: user.id, email: user.email, type: "email_verification", ttlMinutes: 60 });
-    user.pendingEmailVerificationUrl = verificationUrl(verifyToken);
+    if (devAuthLinks) user.pendingEmailVerificationUrl = verificationUrl(addAuthToken(db, { userId: user.id, email: user.email, type: "email_verification", ttlMinutes: 60 }));
     const token = id("ses");
     db.sessions[token] = createSession(user.id);
     await saveDb(db);
-    return json(res, 201, { token, state: publicState(db, user), verificationUrl: verificationUrl(verifyToken) });
+    return json(res, 201, { token, state: publicState(db, user), ...(devAuthLinks ? { verificationUrl: user.pendingEmailVerificationUrl } : {}) });
   }
 
   if (req.method === "POST" && pathname === "/api/auth/login") {
@@ -3121,10 +3075,7 @@ async function api(req, res, pathname) {
     const email = String(input.email || "").trim().toLowerCase();
     if (!isValidEmail(email)) return json(res, 400, { code: "INVALID_EMAIL", error: "Enter a valid email address." });
     if (!checkRateLimit(req, "login", email)) return json(res, 429, { code: "RATE_LIMITED", error: "Too many attempts. Try again later." });
-    let user = db.users.find((item) => item.email === email);
-    if (isBootstrapDriverLogin(email, input.password) && (!user || user.role !== "driver" || !verifyPassword(String(input.password || ""), user.passwordHash))) {
-      user = ensureBootstrapDriver(db, email, input.password);
-    }
+    const user = db.users.find((item) => item.email === email);
     if (!user || !verifyPassword(String(input.password || ""), user.passwordHash)) {
       return json(res, 401, { error: "Invalid email or password." });
     }
@@ -3295,6 +3246,7 @@ async function api(req, res, pathname) {
     if (!phone) return json(res, 400, { error: "Phone number is required." });
     if (!isValidPhone(phone)) return json(res, 400, { code: "INVALID_PHONE", error: "Enter a valid phone number." });
     if (!checkRateLimit(req, "phone_verify", user.id, 3, 10 * 60 * 1000)) return json(res, 429, { code: "RATE_LIMITED", error: "Too many attempts. Try again later." });
+    if (!devAuthLinks) return json(res, 501, { code: "DELIVERY_NOT_CONFIGURED", error: "Phone verification is not configured." });
     const code = String(crypto.randomInt(100000, 999999));
     addAuthToken(db, { userId: user.id, phone, type: "phone_verification", ttlMinutes: 10, meta: { code } });
     user.phone = phone;

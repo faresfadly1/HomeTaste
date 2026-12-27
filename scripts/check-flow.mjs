@@ -411,8 +411,7 @@ try {
     password: "ExpirePass123!",
     phone: "+90 555 222 3333",
     city: "Istanbul",
-    country: "TR",
-    nationalId: "11111111111"
+    country: "TR"
   });
   const dbFile = path.join(dataDir, "db.json");
   const dbSnapshot = JSON.parse(await readFile(dbFile, "utf8"));
@@ -427,8 +426,7 @@ try {
     password: "CookPass123!",
     phone: "+90 555 100 2000",
     city: "Besiktas",
-    country: "TR",
-    nationalId: "12345678901"
+    country: "TR"
   });
   const customer = await auth(base, "signup", {
     name: `${baseName} Customer`,
@@ -436,8 +434,7 @@ try {
     password: "CustomerPass123!",
     phone: "+90 555 300 4000",
     city: "Uskudar",
-    country: "TR",
-    nationalId: "10987654321"
+    country: "TR"
   });
   const otherCustomer = await auth(base, "signup", {
     name: `${baseName} Other`,
@@ -445,8 +442,7 @@ try {
     password: "OtherPass123!",
     phone: "+90 555 700 8000",
     city: "Bursa",
-    country: "TR",
-    nationalId: "10000000001"
+    country: "TR"
   });
   assert(customer.state.user.notificationPreferences?.orderUpdates === true && customer.state.user.notificationPreferences?.messages === true && customer.state.user.notificationPreferences?.promotions === false, "new users receive safe transactional notification defaults with promotions off");
   let customerPreferenceState = await request(base, customer.token, "PATCH", "/api/users/me/notification-preferences", { orderUpdates: false, messages: false, refunds: false });
@@ -564,7 +560,8 @@ try {
   const ownerCook = ownerState.cooks.find((cook) => cook.userId === cookState.user.id);
   assert(ownerState.stats.pendingCooks === 1 && ownerCook?.status === "pending", "admin sees pending cook request fast");
   assert(ownerState.notifications.some((note) => note.data?.type === "cook_application" && note.data?.cookId === ownerCook.id), "admin receives cook application notification");
-  assert(ownerState.users.some((user) => user.id === cookState.user.id && String(user.email).includes(`cook.${runId}@`) && user.nationalId === "12345678901"), "admin sees cook contact and T.C. Kimlik data for review");
+  assert(ownerState.users.some((user) => user.id === cookState.user.id && String(user.email).includes(`cook.${runId}@`)), "admin sees cook contact data for review");
+  assert(!/nationalId|national_id/.test(JSON.stringify(ownerState)), "admin state contains no national IDs");
   assert(ownerState.users.some((user) => user.id === cookState.user.id && user.phone === "+90 555 100 2000" && isPublicImageUrl(user.profilePhoto) && isPublicImageUrl(user.profileCover)), "admin sees cook phone, profile photo, and background photo for review");
   assert(isPublicImageUrl(ownerCook.profilePhoto) && isPublicImageUrl(ownerCook.coverPhoto), "pending cook request keeps submitted profile and background photos");
   assert(ownerState.users.find((user) => user.id === cookState.user.id)?.profileCover === ownerCook.coverPhoto, "admin state exposes the same canonical background on user and pending cook");

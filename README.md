@@ -84,9 +84,10 @@ Before pushing a production change:
 npm run check:static
 npm run check:security
 npm run check:flow
+npm run check:privacy
 ```
 
-`check:flow` starts its own local server and goes through sign-up, cook approval, orders, delivery, payments and refunds with test accounts. All three checks passed on 27 December 2026.
+`check:flow` starts its own local server and goes through sign-up, cook approval, orders, delivery, payments and refunds with test accounts. `check:privacy` checks that national IDs, sign-in links and codes never leave the backend. All four checks passed on 28 December 2026.
 
 After GitHub Pages finishes deploying:
 
@@ -229,7 +230,7 @@ Then push again so the GitHub Pages frontend talks to the live backend.
 
 Once Supabase and the hosted backend are connected:
 
-- customers can create accounts with email verification, request password reset links, and verify phone numbers
+- customers can create accounts. Email verification, password reset links and phone verification work only in local development (`HOMETASTE_DEV_AUTH_LINKS=true`) until an email and SMS service is connected
 - Google login uses the provider OAuth callback when Google client ID and secret are configured
 - customers place orders
 - customers can schedule orders for later times such as tomorrow at 8 PM or Friday at 6 PM
@@ -250,7 +251,8 @@ Once Supabase and the hosted backend are connected:
 - The public site has no backend: accounts, orders and tracking are not shared between visitors
 - Payment providers, push notifications and Google sign-in need private keys and have not been checked with live accounts
 - The free keep-warm workflow is switched off because the repository was inactive. It is not needed while no backend is online
-- Sign-up for Turkey asks for a T.C. Kimlik (national ID) number, and the backend stores it as plain text. **Don't enter a real number in a demo.** Before a real launch, remove the field or encrypt it and settle the KVKK requirements
+- No email or SMS service is connected, so a hosted backend answers that email verification, password reset and phone verification are not configured
+- National ID numbers are no longer collected. A database from an older version can still contain them and must be cleaned before the backend goes online again
 - No license has been chosen for this repository yet
 
 ## Important
