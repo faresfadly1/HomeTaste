@@ -2,7 +2,45 @@
 
 HomeTaste is a role-based food ordering system with separate customer, cook, driver, and admin flows.
 
-The current production layer includes real authentication flows, live order routing fields, driver dispatch, scheduled orders, cook verification, meal subscriptions, order tracking, cook analytics, social actions, 15% commission accounting, payment escrow records, and refund review.
+The code includes authentication flows, live order routing fields, driver dispatch, scheduled orders, cook verification, meal subscriptions, order tracking, cook analytics, social actions, 15% commission accounting, payment escrow records, and refund review.
+
+**Current status:** the [public site](https://faresfadly1.github.io/HomeTaste/) runs in static fallback mode. No production backend or payment provider is connected to it, so orders and payments there are not real. The full system runs locally with the Node.js backend.
+
+## Roles
+
+| Role | What they can do |
+| --- | --- |
+| Customer | Browse cooks and dishes, order now or for later, subscribe to weekly plans, follow and comment, track orders, report refund issues |
+| Cook | Apply for approval, manage dishes and plans, accept and prepare orders, see payouts and analytics |
+| Driver | See ready orders, accept deliveries, share the location, mark orders as delivered, see daily earnings |
+| Admin | Approve cooks, follow all orders, answer support messages, review refunds, see the audit log |
+
+## Screenshots
+
+Taken on 28 December 2026 from a local copy with empty demo data.
+
+| Admin dashboard | Driver hub |
+| --- | --- |
+| ![Admin dashboard with order, refund and payout counters](docs/screenshots/admin-dashboard.png) | ![Driver hub with driver status, deliveries and daily earnings](docs/screenshots/driver-hub.png) |
+
+![Sign-in page of the public site](docs/screenshots/sign-in.jpg)
+
+The pictures in [`design-references/`](design-references/) are design drafts, not screenshots of the app.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    B[Browser<br/>public/] -->|/api| S[Node.js backend<br/>server.js]
+    B -.->|no backend configured| F[Static fallback<br/>in the browser]
+    S --> J[(Local JSON<br/>development)]
+    S --> D[(Supabase PostgreSQL<br/>optional)]
+    S -.-> P[Optional: Stripe, iyzico, PayTR,<br/>Firebase, OneSignal, Google sign-in]
+```
+
+- The browser never talks to the database. Every request goes through `server.js`, which checks the session and the role.
+- Passwords are stored as salted scrypt hashes. Sensitive endpoints have rate limits.
+- [`supabase/schema.sql`](supabase/schema.sql) defines 15 tables with row level security enabled on all of them: users, sessions and tokens, cook profiles, dishes, orders, messages, notifications and devices, payments, refunds, meal plans, subscriptions, social actions and the admin audit log.
 
 ## Current stack
 
@@ -26,6 +64,8 @@ This uses `git archive`, so the export does not include `.git/`, `.DS_Store`, lo
 
 ## Local run
 
+Requires Node.js 22. There are no packages to install. Without a `.env` file the data is stored in `data/db.json`.
+
 ```bash
 npm start
 ```
@@ -42,7 +82,11 @@ Before pushing a production change:
 
 ```bash
 npm run check:static
+npm run check:security
+npm run check:flow
 ```
+
+`check:flow` starts its own local server and goes through sign-up, cook approval, orders, delivery, payments and refunds with test accounts. All three checks passed on 27 December 2026.
 
 After GitHub Pages finishes deploying:
 
@@ -68,9 +112,7 @@ Optional local/Railway seed variables are documented in [`.env.example`](.env.ex
 
 ### Create / log in as admin locally
 
-Two supported options, both keep credentials private:
-
-**Option A — seed environment variables.** Set these in `.env` (local) or in the host (Railway), then start the backend. The owner account is ensured before the first login automatically:
+Use the seed environment variables, which keep the credentials private. Set these in `.env` (local) or in the host (Railway), then start the backend. The owner account is ensured before the first login automatically:
 
 ```text
 SEED_OWNER_EMAIL=
@@ -78,27 +120,18 @@ SEED_OWNER_PASSWORD=
 SEED_OWNER_NAME=
 ```
 
-**Option B — one-off bootstrap script.** Create or update an admin without restarting:
-
-```bash
-npm run create:admin -- --email you@example.com --password "use-a-strong-private-password" --name "HomeTaste Admin"
-```
-
-The script writes to `data/db.json` in local mode, or upserts into the Supabase `app_users` table when `SUPABASE_URL` and `SUPABASE_SECRET_KEY`/`SUPABASE_SERVICE_ROLE_KEY` are set. It never prints the password and never writes credentials to any frontend or public file.
-
 ### Configure admin login on Railway / Supabase
 
 1. In Railway, set `SUPABASE_URL` and `SUPABASE_SECRET_KEY` (or `SUPABASE_SERVICE_ROLE_KEY`) so the backend uses Supabase.
 2. Set `SEED_OWNER_EMAIL`, `SEED_OWNER_PASSWORD`, and `SEED_OWNER_NAME` in Railway. On the first login the backend ensures the seeded owner exists in `app_users` before checking the password.
-3. Alternatively, run `npm run create:admin` against the same Supabase project (with the service role key in the environment) to seed the admin once.
-4. Confirm setup safely via `GET /api/health` — the `authSetup` block reports `database`, `ownerSeedConfigured`, `cookSeedConfigured`, `driverSeedConfigured`, and `googleConfigured` without exposing any emails, passwords, or secret keys.
+3. Confirm setup safely via `GET /api/health` — the `authSetup` block reports `database`, `ownerSeedConfigured`, `cookSeedConfigured`, `driverSeedConfigured`, and `googleConfigured` without exposing any emails, passwords, or secret keys.
 
 ### Google sign-in (OAuth)
 
 The "Continue with Google" button on Sign In and Sign Up uses the backend OAuth routes. To enable it:
 
 1. In Google Cloud Console, create an OAuth 2.0 Client ID (type: Web application).
-2. Add an Authorized redirect URI that matches your backend callback exactly, e.g. `https://YOUR-RAILWAY-BACKEND.up.railway.app/api/auth/oauth/google/callback` (or `http://localhost:4173/api/auth/oauth/google/callback` for local backend port 4173).
+2. Add an Authorized redirect URI that matches your backend callback exactly, e.g. `https://YOUR-RAILWAY-BACKEND.up.railway.app/api/auth/oauth/google/callback` (or `http://localhost:4173/api/auth/oauth/google/callback` locally; the port must match `PORT`).
 3. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `GOOGLE_REDIRECT_URI` on the backend host (never in frontend files).
 4. Make sure the frontend origin is in `ALLOWED_ORIGINS` so the redirect back succeeds.
 5. Check `GET /api/health` for `authSetup.googleRedirectUri`, `authSetup.googleRedirectUriConfigured`, and `authSetup.allowedOrigins`; these diagnostics do not expose `GOOGLE_CLIENT_SECRET`.
@@ -120,10 +153,10 @@ Behavior: when configured, clicking the button starts the Google OAuth flow and 
 5. Set `SUPABASE_URL` and `SUPABASE_SECRET_KEY` or `SUPABASE_SERVICE_ROLE_KEY`.
 6. Restart the backend.
 
-Current Supabase project URL:
+Your Supabase project URL looks like this:
 
 ```text
-https://porumrfiwyrfvjigbjtl.supabase.co
+https://YOUR-PROJECT.supabase.co
 ```
 
 When those environment variables exist, the backend uses Supabase instead of `data/db.json`.
@@ -211,6 +244,14 @@ Once Supabase and the hosted backend are connected:
 - live tracking stores route provider, ETA, driver/customer coordinates, and location history for Google Maps, Mapbox, or OpenStreetMap clients
 - customers can report refund issues for food not delivered, spoiled food, wrong orders, or missing items
 - mobile app planning starts in [docs/mobile-flutter-plan.md](docs/mobile-flutter-plan.md)
+
+## Known limitations
+
+- The public site has no backend: accounts, orders and tracking are not shared between visitors
+- Payment providers, push notifications and Google sign-in need private keys and have not been checked with live accounts
+- The free keep-warm workflow is switched off because the repository was inactive. It is not needed while no backend is online
+- Sign-up for Turkey asks for a T.C. Kimlik (national ID) number, and the backend stores it as plain text. **Don't enter a real number in a demo.** Before a real launch, remove the field or encrypt it and settle the KVKK requirements
+- No license has been chosen for this repository yet
 
 ## Important
 
